@@ -99,15 +99,20 @@ abstract class PaginationViewModel<T : Any>(
      */
     open val include = "data[*].content,excerpt,headline,target.author.badge_v2"
 
-    open fun refresh(environment: ZhihuApiEnvironment) {
+    /** 取消进行中的请求并丢弃分页游标；聚合型 ViewModel 刷新时也要用它复位子 feed。 */
+    internal fun resetPaginationState() {
         currentJob?.cancel()
         currentJob = null
         isLoading = false
+        lastPaging = null
+    }
+
+    open fun refresh(environment: ZhihuApiEnvironment) {
+        resetPaginationState()
         errorMessage = null
         apiError = null
         debugData.clear()
         allData.clear()
-        lastPaging = null // 重置 lastPaging
         loadMore(environment)
     }
 

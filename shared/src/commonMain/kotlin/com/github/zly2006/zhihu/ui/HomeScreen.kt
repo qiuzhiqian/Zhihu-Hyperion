@@ -182,6 +182,9 @@ const val HOME_REFRESH_BUTTON_TAG = "home_refresh_button"
 const val HOME_NOT_INTERESTED_MENU_TAG = "home_feed_not_interested"
 const val HOME_FEEDBACK_SNACKBAR_TAG = "home_feedback_snackbar"
 
+/** 连续多少页没有新增可见推荐后停止自动补页，避免过滤把整页都挡掉时无限请求。 */
+private const val MAX_STALLED_FILL_ATTEMPTS = 3
+
 // Pager can dispose this page while its feed ViewModels survive. Keep the header rows alive too,
 // so restoring a saved list index does not shift the visible card.
 internal class HomeScreenState(
@@ -390,6 +393,39 @@ fun HomeScreen(
         ) {
             viewModel.loadMore(paginationEnvironment)
         }
+    }
+
+    // 过滤后首屏常常只剩一两条，列表接近底部时继续补页，直到铺满视口或真正到底。
+    // loadMore 在请求进行中会直接返回，所以把 isLoading 也作为 key，请求结束后自动重试。
+    val canFillViewport by remember(listState) {
+        derivedStateOf {
+            val layoutInfo = listState.layoutInfo
+            val lastVisibleItem = layoutInfo.visibleItemsInfo.lastOrNull()
+                ?: return@derivedStateOf false
+            lastVisibleItem.index >= layoutInfo.totalItemsCount - 3
+        }
+    }
+    var stalledFillAttempts by remember(viewModel) { mutableIntStateOf(0) }
+    var lastFillItemCount by remember(viewModel) { mutableIntStateOf(-1) }
+    LaunchedEffect(isActive, canFillViewport, displayItems.size, viewModel.isLoading, viewModel.isEnd) {
+        // 列表长度变了说明上一页有产出；离开底部或页面不可见则等下次重新计数。
+        if (displayItems.size != lastFillItemCount || !canFillViewport || !isActive) {
+            lastFillItemCount = displayItems.size
+            stalledFillAttempts = 0
+        }
+        // 失败页通常不涨条目，交给连续空页上限兜底，网络恢复后还能自动续上；只有风控类错误才直接停。
+        if (!isActive ||
+            !canFillViewport ||
+            displayItems.isEmpty() ||
+            viewModel.isLoading ||
+            viewModel.isEnd ||
+            viewModel.apiError != null ||
+            stalledFillAttempts >= MAX_STALLED_FILL_ATTEMPTS
+        ) {
+            return@LaunchedEffect
+        }
+        stalledFillAttempts++
+        viewModel.loadMore(paginationEnvironment)
     }
 
     LaunchedEffect(lifecycleOwner, currentRecommendationMode, account.login, account.id, autoRefreshOnStartup, isActive) {
@@ -681,6 +717,7 @@ fun HomeScreen(
                         bottom = innerPadding.calculateBottomPadding() + readingPlayerOverlayPadding,
                     ),
                     onLoadMore = { viewModel.loadMore(paginationEnvironment) },
+                    isEnd = { viewModel.isEnd },
                     footer = { listState ->
                         val errorMessage = viewModel.errorMessage
                         if (errorMessage != null && !viewModel.isLoading && displayItems.isEmpty()) {
@@ -699,7 +736,8 @@ fun HomeScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 action = EmptyStateAction("刷新", AppIcons.Refresh) { viewModel.refresh(paginationEnvironment) },
                             )
-                        } else {
+                        } else if (viewModel.isLoading) {
+                            // 只有真的在请求时才转；空闲时不再常驻一个假的加载指示器。
                             ProgressIndicatorFooter(listState)
                         }
                     },

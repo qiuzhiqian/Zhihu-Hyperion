@@ -69,9 +69,10 @@ abstract class BaseFeedViewModel(
     }
 
     suspend fun pullToRefresh(environment: ZhihuApiEnvironment) {
+        // 加载中下拉时直接忽略；先清空列表再 return 会让页面空白且 isPullToRefresh 一直停留在 true。
+        if (isLoading) return
         isPullToRefresh = true
         displayItems.clear()
-        if (isLoading) return
         errorMessage = null
         debugData.clear()
         allData.clear()
@@ -83,9 +84,10 @@ abstract class BaseFeedViewModel(
             throw e
         } catch (e: Exception) {
             errorHandle(e)
+        } finally {
+            isLoading = false
+            isPullToRefresh = false
         }
-        isLoading = false
-        isPullToRefresh = false
     }
 
     open fun createDisplayItem(display: FeedDisplaySettings, feed: Feed): FeedDisplayItem = feed.toDisplayItem(

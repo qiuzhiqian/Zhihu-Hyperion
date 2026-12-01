@@ -42,6 +42,20 @@ class MixedHomeFeedViewModel(
     override val initialUrl: String
         get() = "https://api.zhihu.com/topstory/recommend"
 
+    /** 父类不会从子 feed 的响应里更新 lastPaging，两个子 feed 都到底才算真的到底。 */
+    override val isEnd: Boolean
+        get() = android.isEnd && web.isEnd
+
+    /**
+     * 父类的 refresh 只清自己的分页游标，子 feed 的 lastPaging 还停在上一页，
+     * 直接刷新会拉到上一次的下一页。这里先把两个子 feed 一起复位。
+     */
+    override fun refresh(environment: ZhihuApiEnvironment) {
+        android.resetPaginationState()
+        web.resetPaginationState()
+        super.refresh(environment)
+    }
+
     init {
         android.displayItems = this.displayItems
         web.displayItems = this.displayItems
@@ -51,10 +65,11 @@ class MixedHomeFeedViewModel(
 
     override suspend fun fetchFeeds(environment: ZhihuApiEnvironment) {
         coroutineScope {
-            listOf(
-                async { android.fetchFeeds(environment) },
-                async { web.fetchFeeds(environment) },
-            ).joinAll()
+            buildList {
+                // 已经到底的子 feed 不再请求，避免每翻一页都白拉一次。
+                if (!android.isEnd) add(async { android.fetchFeeds(environment) })
+                if (!web.isEnd) add(async { web.fetchFeeds(environment) })
+            }.joinAll()
         }
         isLoading = false
     }
